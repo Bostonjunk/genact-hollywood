@@ -91,17 +91,17 @@ get_random_cmd() {
     local m2=${MODULES[$RANDOM % ${#MODULES[@]}]}
     local m3=${MODULES[$RANDOM % ${#MODULES[@]}]}
     local spd=$((RANDOM % (SPEED_MAX - SPEED_MIN + 1) + SPEED_MIN))
-    echo "clear && '$GENACT_BIN' -s $spd -m $m1 $m2 $m3"
+    echo "'$GENACT_BIN' -s $spd -m $m1 -m $m2 -m $m3"
 }
 
 randomize_grid() {
     # 1. Reset to a single base pane
     $TMUX_CMD kill-pane -a -t "$SESSION:main.0" 2>/dev/null
 
-    # 2. Create base 2x2 grid (4 quadrants)
-    $TMUX_CMD split-window -h -p 50 -t "$SESSION:main.0"
-    $TMUX_CMD split-window -v -p 50 -t "$SESSION:main.0"
-    $TMUX_CMD split-window -v -p 50 -t "$SESSION:main.2"
+    # 2. Create base 2x2 grid (4 quadrants) using -l 50% (tmux 3.4+ safe)
+    $TMUX_CMD split-window -h -l 50% -t "$SESSION:main.0"
+    $TMUX_CMD split-window -v -l 50% -t "$SESSION:main.0"
+    $TMUX_CMD split-window -v -l 50% -t "$SESSION:main.2"
 
     # 3. Determine which quadrants to split further based on PANES
     local targets=()
@@ -114,13 +114,13 @@ randomize_grid() {
     # Split selected quadrants randomly horizontally or vertically
     for i in "${targets[@]}"; do
         if [ $((RANDOM % 2)) -eq 0 ]; then
-            $TMUX_CMD split-window -h -p 50 -t "$SESSION:main.$i"
+            $TMUX_CMD split-window -h -l 50% -t "$SESSION:main.$i"
         else
-            $TMUX_CMD split-window -v -p 50 -t "$SESSION:main.$i"
+            $TMUX_CMD split-window -v -l 50% -t "$SESSION:main.$i"
         fi
     done
 
-    # Brief pause so newly spawned shells are ready to receive input cleanly
+    # Brief pause so newly spawned shells are ready
     sleep 0.1
 
     # 4. Launch genact in all active panes
@@ -128,7 +128,7 @@ randomize_grid() {
     for i in $(seq 0 "$max_idx"); do
         cmd=$(get_random_cmd)
         $TMUX_CMD send-keys -t "$SESSION:main.$i" C-c
-        $TMUX_CMD send-keys -t "$SESSION:main.$i" "$cmd" C-m
+        $TMUX_CMD send-keys -t "$SESSION:main.$i" "clear && $cmd" C-m
     done
 }
 
