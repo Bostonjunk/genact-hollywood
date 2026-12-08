@@ -108,7 +108,6 @@ randomize_grid() {
     if [ "$PANES" -eq 8 ]; then
         targets=(3 2 1 0)
     elif [ "$PANES" -eq 6 ]; then
-        # Pick 2 distinct quadrants at random, sorted descending so indices don't shift
         mapfile -t targets < <(shuf -i 0-3 -n 2 | sort -rn)
     fi
 
@@ -121,11 +120,15 @@ randomize_grid() {
         fi
     done
 
+    # Brief pause so newly spawned shells are ready to receive input cleanly
+    sleep 0.1
+
     # 4. Launch genact in all active panes
     local max_idx=$((PANES - 1))
     for i in $(seq 0 "$max_idx"); do
         cmd=$(get_random_cmd)
-        $TMUX_CMD send-keys -t "$SESSION:main.$i" C-c "$cmd" C-m
+        $TMUX_CMD send-keys -t "$SESSION:main.$i" C-c
+        $TMUX_CMD send-keys -t "$SESSION:main.$i" "$cmd" C-m
     done
 }
 
@@ -139,7 +142,11 @@ fi
 # SESSION INITIALIZATION & LOOP
 # ==========================================
 $TMUX_CMD kill-session -t "$SESSION" 2>/dev/null
-$TMUX_CMD new-session -d -s "$SESSION" -n "main"
+
+# Provide explicit initial dimensions (-x -y) for tmux 3.4+ compatibility
+COLS=$(tput cols 2>/dev/null || echo 200)
+LINES=$(tput lines 2>/dev/null || echo 50)
+$TMUX_CMD new-session -d -s "$SESSION" -n "main" -x "$COLS" -y "$LINES"
 $TMUX_CMD set-option -t "$SESSION" status off
 
 # Bind 'r' to re-randomize immediately and 'q' to quit cleanly (no prefix needed)
