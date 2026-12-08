@@ -1,6 +1,6 @@
 # Genact Hollywood Grid
 
-A lightweight Bash wrapper for `tmux` and `byobu` that turns [`genact`](https://github.com) into a multi-pane, Hollywood-style hacker dashboard. Designed for Raspberry Pi setups using a standalone `genact` binary, it periodically re-randomizes screen splits, active modules, and simulation speeds while preventing panes from shrinking into unreadable slivers.
+A lightweight Bash wrapper for `tmux` and `byobu` that turns [`genact`](https://github.com/svenstaro/genact) into a multi-pane, Hollywood-style hacker dashboard. Designed for Raspberry Pi setups using a standalone `genact` binary, it periodically re-randomizes screen splits, active modules, and simulation speeds while preventing panes from shrinking into unreadable slivers.
 
 ## Features
 * **Balanced Screen Geometry:** Splits the terminal into a 2x2 grid before subdividing quadrants, guaranteeing every pane gets 1/4th, 1/6th, or 1/8th of the display.
