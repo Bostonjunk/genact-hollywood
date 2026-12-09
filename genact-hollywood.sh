@@ -175,9 +175,15 @@ trap cleanup INT TERM EXIT
 $TMUX_CMD kill-session -t "$SESSION" 2>/dev/null
 kill_genact
 
-COLS=$(tput cols 2>/dev/null || echo 200)
-LINES=$(tput lines 2>/dev/null || echo 50)
+# Ensure valid fallback dimensions even if tput returns 0 over SSH/headless
+COLS=$(tput cols 2>/dev/null)
+LINES=$(tput lines 2>/dev/null)
+[[ -z "$COLS" || "$COLS" -lt 20 ]] && COLS=200
+[[ -z "$LINES" || "$LINES" -lt 10 ]] && LINES=50
+
 $TMUX_CMD new-session -d -s "$SESSION" -n "main" -x "$COLS" -y "$LINES"
+# Prevent tmux 3.5a from destroying the detached session before attach-session runs
+$TMUX_CMD set-option -t "$SESSION" destroy-unattached off
 $TMUX_CMD set-option -t "$SESSION" status off
 $TMUX_CMD set-option -t "$SESSION" mouse off
 
