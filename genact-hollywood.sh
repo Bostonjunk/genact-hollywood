@@ -17,6 +17,7 @@ EXCLUDE_MODULES=("simcity" "terraform")
 # CLI ARGUMENT PARSING
 # ==========================================
 REDRAW_ONLY=false
+QUIT_CLEAN=false
 while [[ "$#" -gt 0 ]]; do
     case $1 in
         -d|--delay) DELAY="$2"; shift ;;
@@ -25,6 +26,7 @@ while [[ "$#" -gt 0 ]]; do
         --min-speed) SPEED_MIN="$2"; shift ;;
         --max-speed) SPEED_MAX="$2"; shift ;;
         --redraw) REDRAW_ONLY=true ;;
+        --quit) QUIT_CLEAN=true ;;
         -h|--help)
             echo "Usage: $0 [options]"
             echo "  -d, --delay <sec>    Seconds between layout changes (default: 15)"
@@ -61,6 +63,26 @@ else
 fi
 
 # ==========================================
+# PROCESS CLEANUP
+# ==========================================
+kill_genact() {
+    pkill -9 -f "$GENACT_BIN" >/dev/null 2>&1
+}
+
+cleanup() {
+    [ -n "$LOOP_PID" ] && kill "$LOOP_PID" 2>/dev/null
+    kill_genact
+    $TMUX_CMD kill-session -t "$SESSION" >/dev/null 2>&1
+    exit 0
+}
+
+if [ "$QUIT_CLEAN" = true ]; then
+    kill_genact
+    $TMUX_CMD kill-session -t "$SESSION" >/dev/null 2>&1
+    exit 0
+fi
+
+# ==========================================
 # MODULE FILTERING
 # ==========================================
 mapfile -t RAW_MODULES < <("$GENACT_BIN" -l | awk 'NR>1 {print $1}' | sed 's/,$//')
@@ -91,11 +113,12 @@ get_random_cmd() {
     local m2=${MODULES[$RANDOM % ${#MODULES[@]}]}
     local m3=${MODULES[$RANDOM % ${#MODULES[@]}]}
     local spd=$((RANDOM % (SPEED_MAX - SPEED_MIN + 1) + SPEED_MIN))
-    echo "'$GENACT_BIN' -s $spd -m $m1 -m $m2 -m $m3"
+    echo "setsid '$GENACT_BIN' -s $spd -m $m1 -m $m2 -m $m3"
 }
 
 randomize_grid() {
-    # 1. Reset to a single base pane
+    # 1. Cleanly terminate previous genact processes and reset to pane 0
+    kill_genact
     $TMUX_CMD kill-pane -a -t "$SESSION:main.0" 2>/dev/null
 
     # 2. Create base 2x2 grid (4 quadrants) using -l 50% (tmux 3.4+ safe)
@@ -123,11 +146,10 @@ randomize_grid() {
     # Brief pause so newly spawned shells are ready
     sleep 0.1
 
-    # 4. Launch genact in all active panes
+    # 4. Launch isolated genact instances in all active panes (no C-c needed)
     local max_idx=$((PANES - 1))
     for i in $(seq 0 "$max_idx"); do
         cmd=$(get_random_cmd)
-        $TMUX_CMD send-keys -t "$SESSION:main.$i" C-c
         $TMUX_CMD send-keys -t "$SESSION:main.$i" "clear && $cmd" C-m
     done
 }
@@ -141,17 +163,19 @@ fi
 # ==========================================
 # SESSION INITIALIZATION & LOOP
 # ==========================================
-$TMUX_CMD kill-session -t "$SESSION" 2>/dev/null
+trap cleanup INT TERM EXIT
 
-# Provide explicit initial dimensions (-x -y) for tmux 3.4+ compatibility
+$TMUX_CMD kill-session -t "$SESSION" 2>/dev/null
+kill_genact
+
 COLS=$(tput cols 2>/dev/null || echo 200)
 LINES=$(tput lines 2>/dev/null || echo 50)
 $TMUX_CMD new-session -d -s "$SESSION" -n "main" -x "$COLS" -y "$LINES"
 $TMUX_CMD set-option -t "$SESSION" status off
 
-# Bind 'r' to re-randomize immediately and 'q' to quit cleanly (no prefix needed)
-$TMUX_CMD bind-key -n r run-shell "'$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")' -p $PANES --min-speed $SPEED_MIN --max-speed $SPEED_MAX --redraw"
-$TMUX_CMD bind-key -n q kill-session -t "$SESSION"
+SELF_PATH="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
+$TMUX_CMD bind-key -n r run-shell "'$SELF_PATH' -p $PANES --min-speed $SPEED_MIN --max-speed $SPEED_MAX --redraw"
+$TMUX_CMD bind-key -n q run-shell "'$SELF_PATH' --quit"
 
 # Build initial layout
 randomize_grid
@@ -167,9 +191,5 @@ randomize_grid
 ) &
 LOOP_PID=$!
 
-# Attach to session
+# Attach to session (blocks until user presses 'q' or detaches)
 $TMUX_CMD attach-session -t "$SESSION"
-
-# Clean up on exit
-kill "$LOOP_PID" 2>/dev/null
-$TMUX_CMD kill-session -t "$SESSION" 2>/dev/null
