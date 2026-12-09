@@ -61,21 +61,6 @@ else
 fi
 
 # ==========================================
-# PROCESS CLEANUP
-# ==========================================
-kill_genact() {
-    # Match ONLY the exact 'genact' binary name (-x), never folder paths (-f)
-    pkill -9 -x "genact" >/dev/null 2>&1
-}
-
-cleanup() {
-    [ -n "$LOOP_PID" ] && kill "$LOOP_PID" 2>/dev/null
-    kill_genact
-    $TMUX_CMD kill-session -t "$SESSION" >/dev/null 2>&1
-    exit 0
-}
-
-# ==========================================
 # MODULE FILTERING
 # ==========================================
 mapfile -t RAW_MODULES < <("$GENACT_BIN" -l | awk 'NR>1 {print $1}' | sed 's/,$//')
@@ -106,20 +91,23 @@ get_random_cmd() {
     local m2=${MODULES[$RANDOM % ${#MODULES[@]}]}
     local m3=${MODULES[$RANDOM % ${#MODULES[@]}]}
     local spd=$((RANDOM % (SPEED_MAX - SPEED_MIN + 1) + SPEED_MIN))
-    echo "'$GENACT_BIN' -s $spd -m $m1 -m $m2 -m $m3"
+    # Loop while true so if genact finishes its 3 modules before DELAY expires, the pane stays alive!
+    echo "while true; do '$GENACT_BIN' -s $spd -m $m1 -m $m2 -m $m3; done"
 }
 
 randomize_grid() {
-    # 1. Cleanly terminate previous genact processes and reset to pane 0
-    kill_genact
+    # 1. Close panes 1..N (tmux automatically kills their child genact processes)
     $TMUX_CMD kill-pane -a -t "$SESSION:main.0" 2>/dev/null
 
-    # 2. Create base 2x2 grid (4 quadrants) using -l 50% (tmux 3.4+ safe)
-    $TMUX_CMD split-window -h -l 50% -t "$SESSION:main.0"
-    $TMUX_CMD split-window -v -l 50% -t "$SESSION:main.0"
-    $TMUX_CMD split-window -v -l 50% -t "$SESSION:main.2"
+    # 2. Atomically replace pane 0's process with a fresh genact loop (no C-c or send-keys needed)
+    $TMUX_CMD respawn-pane -k -t "$SESSION:main.0" "$(get_random_cmd)"
 
-    # 3. Determine which quadrants to split further based on PANES
+    # 3. Create base 2x2 grid (4 quadrants), launching genact directly inside each new pane
+    $TMUX_CMD split-window -h -l 50% -t "$SESSION:main.0" "$(get_random_cmd)"
+    $TMUX_CMD split-window -v -l 50% -t "$SESSION:main.0" "$(get_random_cmd)"
+    $TMUX_CMD split-window -v -l 50% -t "$SESSION:main.2" "$(get_random_cmd)"
+
+    # 4. Subdivide quadrants based on PANES (6 or 8)
     local targets=()
     if [ "$PANES" -eq 8 ]; then
         targets=(3 2 1 0)
@@ -127,22 +115,12 @@ randomize_grid() {
         mapfile -t targets < <(shuf -i 0-3 -n 2 | sort -rn)
     fi
 
-    # Split selected quadrants randomly horizontally or vertically
     for i in "${targets[@]}"; do
         if [ $((RANDOM % 2)) -eq 0 ]; then
-            $TMUX_CMD split-window -h -l 50% -t "$SESSION:main.$i"
+            $TMUX_CMD split-window -h -l 50% -t "$SESSION:main.$i" "$(get_random_cmd)"
         else
-            $TMUX_CMD split-window -v -l 50% -t "$SESSION:main.$i"
+            $TMUX_CMD split-window -v -l 50% -t "$SESSION:main.$i" "$(get_random_cmd)"
         fi
-    done
-
-    sleep 0.1
-
-    # 4. Launch genact in all active panes
-    local max_idx=$((PANES - 1))
-    for i in $(seq 0 "$max_idx"); do
-        cmd=$(get_random_cmd)
-        $TMUX_CMD send-keys -t "$SESSION:main.$i" "clear && $cmd" C-m
     done
 }
 
@@ -155,16 +133,15 @@ fi
 # ==========================================
 # SESSION INITIALIZATION & LOOP
 # ==========================================
-trap cleanup INT TERM EXIT
-
 $TMUX_CMD kill-session -t "$SESSION" 2>/dev/null
-kill_genact
 
-COLS=$(tput cols 2>/dev/null || echo 200)
-LINES=$(tput lines 2>/dev/null || echo 50)
+COLS=$(tput cols 2>/dev/null)
+LINES=$(tput lines 2>/dev/null)
+[[ -z "$COLS" || "$COLS" -lt 20 ]] && COLS=200
+[[ -z "$LINES" || "$LINES" -lt 10 ]] && LINES=50
+
 $TMUX_CMD new-session -d -s "$SESSION" -n "main" -x "$COLS" -y "$LINES"
 $TMUX_CMD set-option -t "$SESSION" status off
-# Disable mouse scrolling so accidental scroll events don't trigger yellow [0/0] copy-mode
 $TMUX_CMD set-option -t "$SESSION" mouse off
 
 SELF_PATH="$SCRIPT_DIR/$(basename "${BASH_SOURCE[0]}")"
@@ -185,5 +162,9 @@ randomize_grid
 ) &
 LOOP_PID=$!
 
-# Attach to session (blocks until user presses 'q', which triggers trap cleanup)
+# Attach to session
 $TMUX_CMD attach-session -t "$SESSION"
+
+# Clean up on exit
+kill "$LOOP_PID" 2>/dev/null
+$TMUX_CMD kill-session -t "$SESSION" 2>/dev/null
